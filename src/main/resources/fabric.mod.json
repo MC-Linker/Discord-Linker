@@ -20,5 +20,8 @@
             "${fabric_server_entry}"
         ]
     },
+    "mixins": [
+        "discordlinker.fabric.mixins.json"
+    ],
 ${ dependencies_json }
 }
