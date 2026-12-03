@@ -1,6 +1,7 @@
 package me.lianecx.discordlinker.common.events;
 
 import me.lianecx.discordlinker.common.ConnJson;
+import me.lianecx.discordlinker.common.DiscordLinkerCommon;
 import me.lianecx.discordlinker.common.abstraction.core.LinkerScheduler;
 import me.lianecx.discordlinker.common.events.data.*;
 import me.lianecx.discordlinker.common.util.MinecraftChatColor;
@@ -160,13 +161,21 @@ public class ChatsMinecraftEvent {
     }
 
     public static void sendChatAsync(String message, ConnJson.ChatChannel.ChatChannelType type, String sender) {
-        if(getConnJson() == null || getConnJson().getChatChannels().isEmpty()) return;
-        getScheduler().runAsync(() -> getClientManager().chat(MinecraftChatColor.stripColorCodes(message), type, sender));
+        DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+        if(linker == null) return;
+
+        ConnJson conn = linker.connJson();
+        if(conn == null || conn.getChatChannels().isEmpty()) return;
+        linker.scheduler().runAsync(() -> linker.clientManager().chat(MinecraftChatColor.stripColorCodes(message), type, sender));
     }
 
     public static void sendStatsAsync(ConnJson.StatsChannel.StatsChannelEvent type) {
-        if(getConnJson() == null || getConnJson().getStatsChannels().isEmpty()) return;
+        DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+        if(linker == null) return;
+
+        ConnJson conn = linker.connJson();
+        if(conn == null || conn.getStatsChannels().isEmpty()) return;
         // Wait a tick to update online players count after join/quit events
-        getScheduler().runDelayedAsync(() -> getClientManager().updateStatsChannel(type), 1);
+        linker.scheduler().runDelayedAsync(() -> linker.clientManager().updateStatsChannel(type), 1);
     }
 }
