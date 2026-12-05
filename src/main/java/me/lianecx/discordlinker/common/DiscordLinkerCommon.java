@@ -20,7 +20,7 @@ import org.jetbrains.annotations.Nullable;
 
 public class DiscordLinkerCommon {
 
-    private static DiscordLinkerCommon discordLinker;
+    private static volatile DiscordLinkerCommon discordLinker;
 
     private final ClientManager clientManager;
 
@@ -84,6 +84,55 @@ public class DiscordLinkerCommon {
     public static DiscordLinkerCommon getInstance() {
         if(discordLinker == null) throw new IllegalStateException("DiscordLinkerCommon has not been initialized yet!");
         return discordLinker;
+    }
+
+    /**
+     * Returns the singleton instance, or {@code null} if {@link #init} has not created it yet or {@link #shutdown()} has already run.
+     * External callbacks that can fire outside the plugin lifecycle (e.g. LuckPerms events) should read the instance once
+     * through this method and use the returned reference, instead of checking and then calling the static getters.
+     */
+    public static @Nullable DiscordLinkerCommon getInstanceOrNull() {
+        return discordLinker;
+    }
+
+    public @Nullable ConnJson connJson() {
+        return connJson;
+    }
+
+    public ClientManager clientManager() {
+        return clientManager;
+    }
+
+    public LinkerLogger logger() {
+        return logger;
+    }
+
+    public LinkerConfig config() {
+        return config;
+    }
+
+    public LinkerServer server() {
+        return server;
+    }
+
+    public LinkerScheduler scheduler() {
+        return scheduler;
+    }
+
+    public TeamsAndGroupsBridge teamsAndGroupsBridge() {
+        return teamsAndGroupsBridge;
+    }
+
+    public LinkerDiscordEventBus discordEventBus() {
+        return discordEventBus;
+    }
+
+    public LinkerMinecraftEventBus minecraftEventBus() {
+        return minecraftEventBus;
+    }
+
+    public LinkerMinecraftCommandBus minecraftCommandBus() {
+        return minecraftCommandBus;
     }
 
     public static LinkerLogger getLogger() {

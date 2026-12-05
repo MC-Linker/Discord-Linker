@@ -200,8 +200,9 @@ public final class WebSocketDiscordClient implements DiscordClient {
      * Extracts the Ack from the raw args, strips it from the data, calls the handler, and responds to the Ack.
      */
     private void handleEvent(Object[] args, Function<Object[], CompletableFuture<DiscordEventResponse>> handler) {
+        Ack ack = null;
         try {
-            Ack ack = getAckFromArgs(args);
+            ack = getAckFromArgs(args);
 
             // Remove the last argument if it's an Ack
             Object[] data = args;
@@ -214,6 +215,11 @@ public final class WebSocketDiscordClient implements DiscordClient {
             respondToAckFuture(ack, response);
         }
         catch(JsonSyntaxException ignored) {}
+        catch(RuntimeException e) {
+            // Answer instead of letting Discord time out with "Plugin does not respond"
+            getLogger().warn("[Socket.io] Failed to handle event: " + e);
+            if(ack != null) respondToAck(ack, DiscordEventResponse.UNKNOWN);
+        }
     }
 
     private Ack getAckFromArgs(Object[] args) {

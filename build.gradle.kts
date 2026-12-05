@@ -280,8 +280,8 @@ sourceSets.main {
         exclude(
             spigot + legacyForgeMixin + when {
                 env.isFabric -> listOf("META-INF/mods.toml", "META-INF/neoforge.mods.toml")
-                env.isForge  -> listOf("fabric.mod.json", "META-INF/neoforge.mods.toml")
-                env.isNeo    -> listOf("fabric.mod.json", "META-INF/mods.toml")
+                env.isForge  -> listOf("fabric.mod.json", "discordlinker.fabric.mixins.json", "META-INF/neoforge.mods.toml")
+                env.isNeo    -> listOf("fabric.mod.json", "discordlinker.fabric.mixins.json", "META-INF/mods.toml")
                 else         -> throw IllegalStateException("No valid mod environment detected")
             }
         )
