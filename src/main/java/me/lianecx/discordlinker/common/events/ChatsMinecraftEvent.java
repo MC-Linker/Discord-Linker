@@ -44,31 +44,31 @@ public class ChatsMinecraftEvent {
     public static void handleChat(ChatEventData event) {
         //Remove color codes
         String replacedMessage = MinecraftChatColor.stripColorCodes(event.message);
-        sendChatAsync(replacedMessage, ConnJson.ChatChannel.ChatChannelType.CHAT, event.player.getName());
+        sendChatAsync(replacedMessage, ConnJson.ChatChannel.ChatChannelType.CHAT, event.player.getName(), event.player.getUUID());
     }
 
     public static void handleJoin(PlayerJoinEventData event) {
-        sendChatAsync(event.joinMessage, ConnJson.ChatChannel.ChatChannelType.JOIN, event.player.getName());
+        sendChatAsync(event.joinMessage, ConnJson.ChatChannel.ChatChannelType.JOIN, event.player.getName(), event.player.getUUID());
         sendStatsAsync(ConnJson.StatsChannel.StatsChannelEvent.MEMBERS);
     }
 
     public static void handleQuit(PlayerQuitEventData event) {
-        sendChatAsync(event.quitMessage, ConnJson.ChatChannel.ChatChannelType.QUIT, event.player.getName());
+        sendChatAsync(event.quitMessage, ConnJson.ChatChannel.ChatChannelType.QUIT, event.player.getName(), event.player.getUUID());
         sendStatsAsync(ConnJson.StatsChannel.StatsChannelEvent.MEMBERS);
     }
 
     public static void handleAdvancement(AdvancementEventData event) {
         //Dont process recipes
         if(event.advancementKey.startsWith("minecraft:recipes/")) return;
-        sendChatAsync(event.advancementKey, ConnJson.ChatChannel.ChatChannelType.ADVANCEMENT, event.player.getName());
+        sendChatAsync(event.advancementKey, ConnJson.ChatChannel.ChatChannelType.ADVANCEMENT, event.player.getName(), event.player.getUUID());
     }
 
     public static void handlePlayerDeath(PlayerDeathEventData event) {
-        sendChatAsync(event.deathMessage, ConnJson.ChatChannel.ChatChannelType.DEATH, event.player.getName());
+        sendChatAsync(event.deathMessage, ConnJson.ChatChannel.ChatChannelType.DEATH, event.player.getName(), event.player.getUUID());
     }
 
     public static void handlePlayerCommand(PlayerCommandEventData event) {
-        sendChatAsync(event.command, ConnJson.ChatChannel.ChatChannelType.PLAYER_COMMAND, event.player.getName());
+        sendChatAsync(event.command, ConnJson.ChatChannel.ChatChannelType.PLAYER_COMMAND, event.player.getName(), event.player.getUUID());
     }
 
     public static void handleConsoleCommand(ConsoleCommandEventData event) {
@@ -161,12 +161,16 @@ public class ChatsMinecraftEvent {
     }
 
     public static void sendChatAsync(String message, ConnJson.ChatChannel.ChatChannelType type, String sender) {
+        sendChatAsync(message, type, sender, null);
+    }
+
+    public static void sendChatAsync(String message, ConnJson.ChatChannel.ChatChannelType type, String sender, String uuid) {
         DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
         if(linker == null) return;
 
         ConnJson conn = linker.connJson();
         if(conn == null || conn.getChatChannels().isEmpty()) return;
-        linker.scheduler().runAsync(() -> linker.clientManager().chat(MinecraftChatColor.stripColorCodes(message), type, sender));
+        linker.scheduler().runAsync(() -> linker.clientManager().chat(MinecraftChatColor.stripColorCodes(message), type, sender, uuid));
     }
 
     public static void sendStatsAsync(ConnJson.StatsChannel.StatsChannelEvent type) {

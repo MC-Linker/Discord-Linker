@@ -185,22 +185,31 @@ public final class ClientManager {
      * Relays a chat event without waiting for an ack from the bot.
      */
     public void chat(String message, ConnJson.ChatChannel.ChatChannelType type, String player) {
+        chat(message, type, player, null);
+    }
+
+    /**
+     * Relays a chat event without waiting for an ack from the bot.
+     * The player's uuid lets the bot look up their skin directly (including Bedrock skins via Floodgate uuids).
+     */
+    public void chat(String message, ConnJson.ChatChannel.ChatChannelType type, String player, String uuid) {
         if(getConnJson() == null || getConnJson().getChatChannels().isEmpty()) return;
 
-        send("chat", buildChatPayload(message, type, player));
+        send("chat", buildChatPayload(message, type, player, uuid));
     }
 
     public CompletableFuture<Void> chatAwaitAck(String message, ConnJson.ChatChannel.ChatChannelType type, String player) {
         if(getConnJson() == null || getConnJson().getChatChannels().isEmpty()) return completedFuture(null);
 
-        return sendAwaitAck("chat", buildChatPayload(message, type, player)).thenApply(response -> null);
+        return sendAwaitAck("chat", buildChatPayload(message, type, player, null)).thenApply(response -> null);
     }
 
-    private JsonObject buildChatPayload(String message, ConnJson.ChatChannel.ChatChannelType type, String player) {
+    private JsonObject buildChatPayload(String message, ConnJson.ChatChannel.ChatChannelType type, String player, String uuid) {
         JsonObject payload = new JsonObject();
         payload.addProperty("message", message);
         payload.addProperty("type", type.toString());
         payload.addProperty("player", player);
+        if(uuid != null) payload.addProperty("uuid", uuid);
         return payload;
     }
 
