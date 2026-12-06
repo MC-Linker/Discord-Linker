@@ -94,15 +94,26 @@ public class ChatsMinecraftEvent {
         }
     }
 
+    /**
+     * Stops forwarding and sends what is left in the buffer right away on the calling thread.
+     * This also runs from {@link DiscordLinkerCommon#shutdown()}, where the platform no longer accepts new tasks
+     * (Bukkit throws IllegalPluginAccessException once the plugin is disabled), so the last chunks must not be scheduled.
+     */
     public static void stopChatConsoleForwarding() {
+        List<String> chunksToSend;
         synchronized(CHAT_CONSOLE_LOCK) {
             if(chatConsoleFlushTask != null) {
                 chatConsoleFlushTask.cancel();
                 chatConsoleFlushTask = null;
             }
+            if(chatConsoleBuffer.length() == 0) return;
+            chunksToSend = drainChunks(chatConsoleBuffer, chatConsoleMaxChars, false);
         }
 
-        flushChatConsoleBuffer();
+        DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+        if(linker == null) return;
+        for(String chunk : chunksToSend)
+            linker.clientManager().chat(MinecraftChatColor.stripColorCodes(chunk), ConnJson.ChatChannel.ChatChannelType.CONSOLE, CONSOLE_SENDER_NAME);
     }
 
     public static void handleChatConsoleLine(String line) {
