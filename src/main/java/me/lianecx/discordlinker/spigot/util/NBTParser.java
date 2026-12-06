@@ -16,7 +16,8 @@ import static me.lianecx.discordlinker.common.DiscordLinkerCommon.getLogger;
 /**
  * Serializes a player's NMS data to SNBT via reflection. Supports three server layouts:
  * <ul>
- *     <li>Legacy (≤ 1.16): {@code net.minecraft.server.<version>.NBTTagCompound} and {@code Entity#save(NBTTagCompound)}</li>
+ *     <li>Legacy (≤ 1.16): {@code net.minecraft.server.<version>.NBTTagCompound} and {@code Entity#save(NBTTagCompound)},
+ *     or the void {@code Entity#e(NBTTagCompound)} on 1.8</li>
  *     <li>1.17 – 1.21.5: {@code net.minecraft.nbt.CompoundTag} (Mojang / Paper) or {@code net.minecraft.nbt.NBTTagCompound} (Spigot)
  *     and {@code Entity#saveWithoutId(CompoundTag)}</li>
  *     <li>1.21.6+: {@code Entity#saveWithoutId(ValueOutput)} with a {@code TagValueOutput} whose result is a {@code CompoundTag}</li>
@@ -68,12 +69,33 @@ public class NBTParser {
 
         // ≤ 1.21.5: Entity#saveWithoutId(CompoundTag) / Entity#save(NBTTagCompound), both return the tag
         Method save = findEntityMethod(entityClass, nbtClass, nbtClass, "saveWithoutId", "save");
+        // 1.8: the writers return void. Entity#e(NBTTagCompound) is the full writer, Entity#f is the loader, so pick it by name only
+        if(save == null && getNmsVersion().startsWith("v1_8_")) save = findLegacyEntityWriter(entityClass, nbtClass);
         if(save == null) throw new NoSuchMethodException("Could not find player NBT save method taking " + nbtClass.getName());
+        Method finalSave = save;
         return nmsEntity -> {
             Object tag = nbtClass.getConstructor().newInstance();
-            save.invoke(nmsEntity, tag);
+            finalSave.invoke(nmsEntity, tag);
             return tag;
         };
+    }
+
+    /**
+     * Finds the 1.8 {@code public void e(NBTTagCompound)} writer declared on the NMS {@code Entity} class.
+     * Only the exact name is accepted, since {@code f(NBTTagCompound)} has the same signature and loads the tag instead.
+     */
+    private static @Nullable Method findLegacyEntityWriter(Class<?> entityClass, Class<?> nbtClass) {
+        Class<?> entityBase = entityClass;
+        while(entityBase.getSuperclass() != null && entityBase.getSuperclass() != Object.class) entityBase = entityBase.getSuperclass();
+        try {
+            Method method = entityBase.getDeclaredMethod("e", nbtClass);
+            if(!Modifier.isPublic(method.getModifiers()) || method.getReturnType() != void.class) return null;
+            method.setAccessible(true);
+            return method;
+        }
+        catch(NoSuchMethodException e) {
+            return null;
+        }
     }
 
     private static Serializer createValueOutputSerializer(Class<?> entityClass, Class<?> nbtClass, Method save, Class<?> tagValueOutputClass, Class<?> problemReporterClass) throws Exception {
