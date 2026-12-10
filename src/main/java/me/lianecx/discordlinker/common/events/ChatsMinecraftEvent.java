@@ -49,12 +49,12 @@ public class ChatsMinecraftEvent {
 
     public static void handleJoin(PlayerJoinEventData event) {
         sendChatAsync(event.joinMessage, ConnJson.ChatChannel.ChatChannelType.JOIN, event.player.getName(), event.player.getUUID());
-        sendStatsAsync(ConnJson.StatsChannel.StatsChannelEvent.MEMBERS);
+        sendMemberStats(null);
     }
 
     public static void handleQuit(PlayerQuitEventData event) {
         sendChatAsync(event.quitMessage, ConnJson.ChatChannel.ChatChannelType.QUIT, event.player.getName(), event.player.getUUID());
-        sendStatsAsync(ConnJson.StatsChannel.StatsChannelEvent.MEMBERS);
+        sendMemberStats(event.player.getUUID());
     }
 
     public static void handleAdvancement(AdvancementEventData event) {
@@ -184,13 +184,33 @@ public class ChatsMinecraftEvent {
         linker.scheduler().runAsync(() -> linker.clientManager().chat(MinecraftChatColor.stripColorCodes(message), type, sender, uuid));
     }
 
+    /**
+     * Counts online players and sends the member count right away. Call it on the server thread from a join or quit
+     * handler: the count is read there, and the socket emit does not block, so updates reach the bot in event order.
+     * @param leavingUuid The UUID of a player who is quitting, or null on join. The joining player is already in the
+     *                    online list on every platform. A quitting player still is (Bukkit's quit event and Fabric's
+     *                    LEAVE fire before removal, which can finish well after a tick on Fabric/NeoForge), so they
+     *                    are left out of the count.
+     */
+    private static void sendMemberStats(String leavingUuid) {
+        DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+        if(linker == null) return;
+
+        ConnJson conn = linker.connJson();
+        if(conn == null || conn.getStatsChannels().isEmpty()) return;
+
+        int members = (int) linker.server().getOnlinePlayers().stream()
+                .filter(player -> leavingUuid == null || !leavingUuid.equals(player.getUUID()))
+                .count();
+        linker.clientManager().updateStatsChannel(ConnJson.StatsChannel.StatsChannelEvent.MEMBERS, members);
+    }
+
     public static void sendStatsAsync(ConnJson.StatsChannel.StatsChannelEvent type) {
         DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
         if(linker == null) return;
 
         ConnJson conn = linker.connJson();
         if(conn == null || conn.getStatsChannels().isEmpty()) return;
-        // Wait a tick to update online players count after join/quit events
         linker.scheduler().runDelayedAsync(() -> linker.clientManager().updateStatsChannel(type), 1);
     }
 }
