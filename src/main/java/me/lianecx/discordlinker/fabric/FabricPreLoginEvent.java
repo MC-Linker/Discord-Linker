@@ -1,8 +1,10 @@
 package me.lianecx.discordlinker.fabric;
 
+import com.mojang.authlib.GameProfile;
 import me.lianecx.discordlinker.common.abstraction.LinkerOfflinePlayer;
 import me.lianecx.discordlinker.common.events.JoinRequirementEvaluator;
 import me.lianecx.discordlinker.common.events.JoinRequirementMessages;
+import me.lianecx.discordlinker.fabric.mixin.ServerLoginPacketListenerAccessor;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginNetworking;
 import net.minecraft.server.MinecraftServer;
@@ -10,9 +12,8 @@ import net.minecraft.server.network.ServerLoginPacketListenerImpl;
 //~ if <1.19 'Component' -> 'TextComponent'
 import net.minecraft.network.chat.Component;
 
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-
-import static me.lianecx.discordlinker.common.DiscordLinkerCommon.getServer;
 
 public final class FabricPreLoginEvent {
 
@@ -29,26 +30,23 @@ public final class FabricPreLoginEvent {
     }
 
     private static void onQueryStart(ServerLoginPacketListenerImpl handler, MinecraftServer server, ServerLoginNetworking.LoginSynchronizer synchronizer) {
-        String handlerUserName = handler.getUserName();
-        if(handlerUserName.isEmpty()) {
+        GameProfile profile = ((ServerLoginPacketListenerAccessor) handler).discordlinker$getProfile();
+        if(profile == null) {
             disconnect(handler, JoinRequirementMessages.IDENTITY_CHECK_FAILED);
             return;
         }
 
-        String username;
-        String uuid;
-
-        //? if <=1.16.5 {
-        /*// In older versions, the username is not directly available and must be extracted from the gameprofile string.
-        username = extractUsername(handlerUserName);
-        uuid = extractUUID(handlerUserName);
-        *///? }
-
-        //? if >1.16.5 {
-        LinkerOfflinePlayer offlinePlayer = getServer().getOfflinePlayer(handlerUserName);
-        uuid = offlinePlayer != null ? offlinePlayer.getUUID() : LinkerOfflinePlayer.offlineUuid(handlerUserName);
-        username = handlerUserName;
-        //? }
+        //~ if >1.21.1 '.getName()' -> '.name()' {
+        String username = profile.getName();
+        //~ if >1.21.1 'getId()' -> 'id()'
+        UUID rawUuid = profile.getId();
+        //~ }
+        if(username == null || username.isEmpty()) {
+            disconnect(handler, JoinRequirementMessages.IDENTITY_CHECK_FAILED);
+            return;
+        }
+        // Offline mode on <1.20.2: the offline profile (same UUID derivation) is only created after this event
+        String uuid = rawUuid != null ? rawUuid.toString() : LinkerOfflinePlayer.offlineUuid(username);
 
         CompletableFuture<Void> waitFuture = new CompletableFuture<>();
         synchronizer.waitFor(waitFuture);
@@ -67,24 +65,6 @@ public final class FabricPreLoginEvent {
             disconnect(handler, JoinRequirementMessages.ROLE_CHECK_ERROR);
             waitFuture.complete(null);
         }
-    }
-
-    private static String extractUsername(String gameprofileString) {
-        // The game profile string is in the format "com.mojang.authlib.GameProfile@<hash>[id=<username>,name=<uuid>,...]"
-        int idIndex = gameprofileString.indexOf("name=");
-        if(idIndex == -1) return null;
-        int commaIndex = gameprofileString.indexOf(",", idIndex);
-        if(commaIndex == -1) return null;
-        return gameprofileString.substring(idIndex + 5, commaIndex);
-    }
-
-    private static String extractUUID(String gameprofileString) {
-        // The game profile string is in the format "com.mojang.authlib.GameProfile@<hash>[id=<username>,name=<uuid>,...]"
-        int nameIndex = gameprofileString.indexOf("id=");
-        if(nameIndex == -1) return null;
-        int commaIndex = gameprofileString.indexOf(",", nameIndex);
-        if(commaIndex == -1) return null;
-        return gameprofileString.substring(nameIndex + 3, commaIndex);
     }
 
     private static void disconnect(ServerLoginPacketListenerImpl handler, String reason) {

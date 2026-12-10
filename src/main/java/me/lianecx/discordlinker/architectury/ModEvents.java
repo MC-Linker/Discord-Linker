@@ -1,6 +1,7 @@
 package me.lianecx.discordlinker.architectury;
 
 import me.lianecx.discordlinker.architectury.implementation.ModPlayer;
+import me.lianecx.discordlinker.common.DiscordLinkerCommon;
 import me.lianecx.discordlinker.common.events.data.*;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.level.ServerPlayer;
@@ -17,8 +18,6 @@ import net.minecraft.network.chat.*;
 import net.minecraft.world.entity.player.Player;
 
 import me.lianecx.discordlinker.architectury.hybrid.BukkitEventBridge;
-
-import static me.lianecx.discordlinker.common.DiscordLinkerCommon.getMinecraftEventBus;
 
 public class ModEvents {
 
@@ -40,13 +39,13 @@ public class ModEvents {
             /*ChatEvent.SERVER.register((player, message, component) -> {
                 if(player == null || component == null) return PASS_HOLDER;
                 String finalMessage = /^? if <=1.16.5 {^/ /^message ^//^? } else {^/ message.getFiltered() /^? }^/;
-                getMinecraftEventBus().emit(new ChatEventData(finalMessage, new ModPlayer(player)));
+                emit(new ChatEventData(finalMessage, new ModPlayer(player)));
                 return PASS_HOLDER;
             });
             *///? } else {
             ChatEvent.RECEIVED.register((player, component) -> {
                 if(player == null || component == null) return PASS;
-                getMinecraftEventBus().emit(new ChatEventData(component.getString(), new ModPlayer(player)));
+                emit(new ChatEventData(component.getString(), new ModPlayer(player)));
                 return PASS;
             });
             //?}
@@ -55,13 +54,13 @@ public class ModEvents {
             String id = /*? if >=1.21 {*/ /*advancement.id().toString() *//*? } else {*/ advancement.getId().toString() /*? }*/;
             // Don't process recipes
             if(id.startsWith("minecraft:recipes/")) return;
-            getMinecraftEventBus().emit(new AdvancementEventData(new ModPlayer(player), id));
+            emit(new AdvancementEventData(new ModPlayer(player), id));
         });
         EntityEvent.LIVING_DEATH.register((entity, source) -> {
             if(!(entity instanceof Player)) return PASS;
 
             String deathMessage = source.getLocalizedDeathMessage(entity).getString();
-            getMinecraftEventBus().emit(new PlayerDeathEventData(new ModPlayer((ServerPlayer) entity), deathMessage));
+            emit(new PlayerDeathEventData(new ModPlayer((ServerPlayer) entity), deathMessage));
             return PASS;
         });
         PlayerEvent.PLAYER_JOIN.register(player -> {
@@ -69,18 +68,14 @@ public class ModEvents {
             /*String joinMessage = new TranslatableComponent("multiplayer.player.joined", player.getDisplayName()).getString();
             *///? } else
             String joinMessage = Component.translatable("multiplayer.player.joined", player.getDisplayName()).getString();
-            getMinecraftEventBus().emit(new PlayerJoinEventData(new ModPlayer(player), joinMessage));
+            emit(new PlayerJoinEventData(new ModPlayer(player), joinMessage));
         });
         PlayerEvent.PLAYER_QUIT.register(player -> {
             //? if <1.19 {
             /*String quitMessage = new TranslatableComponent("multiplayer.player.left", player.getDisplayName()).getString();
             *///? } else
             String quitMessage = Component.translatable("multiplayer.player.left", player.getDisplayName()).getString();
-            try {
-                getMinecraftEventBus().emit(new PlayerQuitEventData(new ModPlayer(player), quitMessage));
-            }
-            // This can happen if the server is stopping and the event bus is already closed
-            catch(IllegalStateException ignored) {}
+            emit(new PlayerQuitEventData(new ModPlayer(player), quitMessage));
         });
         CommandPerformEvent.EVENT.register((event) -> {
             CommandSourceStack source = event.getResults().getContext().getSource();
@@ -88,23 +83,29 @@ public class ModEvents {
 
             // Player command
             if(source.getEntity() instanceof ServerPlayer) {
-                getMinecraftEventBus().emit(new PlayerCommandEventData(command, new ModPlayer((ServerPlayer) source.getEntity())));
+                emit(new PlayerCommandEventData(command, new ModPlayer((ServerPlayer) source.getEntity())));
                 return PASS;
             }
 
             // Console command
             if(source.getEntity() == null && "Server".equals(source.getTextName())) {
-                getMinecraftEventBus().emit(new ConsoleCommandEventData(command));
+                emit(new ConsoleCommandEventData(command));
                 return PASS;
             }
 
             // Command block command
             if(source.getEntity() == null && "CommandBlock".equals(source.getTextName())) {
-                getMinecraftEventBus().emit(new BlockCommandEventData(command));
+                emit(new BlockCommandEventData(command));
                 return PASS;
             }
 
             return PASS;
         });
+    }
+
+    private static void emit(MinecraftEventData data) {
+        // Listeners stay registered after Discord-Linker has shut down (e.g. players quitting while the server stops)
+        DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+        if(linker != null) linker.minecraftEventBus().emit(data);
     }
 }

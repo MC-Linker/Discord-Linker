@@ -8,6 +8,7 @@ import io.socket.client.IO;
 import io.socket.client.Socket;
 import io.socket.emitter.Emitter;
 import me.lianecx.discordlinker.common.ConnJson;
+import me.lianecx.discordlinker.common.DiscordLinkerCommon;
 import me.lianecx.discordlinker.common.util.JsonUtil;
 import me.lianecx.discordlinker.common.util.MinecraftChatColor;
 import me.lianecx.discordlinker.common.network.protocol.responses.DiscordEventResponse;
@@ -96,7 +97,10 @@ public final class WebSocketDiscordClient implements DiscordClient {
             getLogger().info(MinecraftChatColor.GREEN + "Connected to the Discord Bot!");
             // Reconcile synced roles and update member count on connect to ensure consistency after bot restarts or disconnects
             getClientManager().reconcileSyncedRoles();
-            getClientManager().updateStatsChannel(ConnJson.StatsChannel.StatsChannelEvent.MEMBERS);
+            // Read the count on the server thread: a player removal there finishes first, and the update is sent in
+            // order with the join/quit updates, which are also sent from the server thread
+            DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+            if(linker != null) linker.scheduler().runSync(() -> linker.clientManager().updateStatsChannel(ConnJson.StatsChannel.StatsChannelEvent.MEMBERS));
             sendBuffer.flush();
         });
 
@@ -200,8 +204,9 @@ public final class WebSocketDiscordClient implements DiscordClient {
      * Extracts the Ack from the raw args, strips it from the data, calls the handler, and responds to the Ack.
      */
     private void handleEvent(Object[] args, Function<Object[], CompletableFuture<DiscordEventResponse>> handler) {
+        Ack ack = null;
         try {
-            Ack ack = getAckFromArgs(args);
+            ack = getAckFromArgs(args);
 
             // Remove the last argument if it's an Ack
             Object[] data = args;
@@ -214,6 +219,11 @@ public final class WebSocketDiscordClient implements DiscordClient {
             respondToAckFuture(ack, response);
         }
         catch(JsonSyntaxException ignored) {}
+        catch(RuntimeException e) {
+            // Answer instead of letting Discord time out with "Plugin does not respond"
+            getLogger().warn("[Socket.io] Failed to handle event: " + e);
+            if(ack != null) respondToAck(ack, DiscordEventResponse.UNKNOWN);
+        }
     }
 
     private Ack getAckFromArgs(Object[] args) {

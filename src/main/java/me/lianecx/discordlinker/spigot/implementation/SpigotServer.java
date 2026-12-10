@@ -2,6 +2,7 @@ package me.lianecx.discordlinker.spigot.implementation;
 
 import me.lianecx.discordlinker.common.abstraction.*;
 import me.lianecx.discordlinker.spigot.util.SpigotCommandCompletionUtil;
+import me.lianecx.discordlinker.common.abstraction.core.LinkerLogger;
 import me.lianecx.discordlinker.common.util.Log4jCapture;
 import me.lianecx.discordlinker.common.util.MinecraftVersionUtil;
 import net.md_5.bungee.api.chat.BaseComponent;
@@ -18,6 +19,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
+import static me.lianecx.discordlinker.common.DiscordLinkerCommon.getLogger;
 import static me.lianecx.discordlinker.common.DiscordLinkerCommon.getScheduler;
 import static me.lianecx.discordlinker.spigot.util.URLComponent.buildURLComponent;
 
@@ -146,15 +148,18 @@ public class SpigotServer implements LinkerServer {
     @Override
     public CompletableFuture<String> executeCommand(String command) {
         CompletableFuture<String> future = new CompletableFuture<>();
+        // Capture before dispatch: the command may shut Discord-Linker down, which would make getLogger() throw
+        LinkerLogger logger = getLogger();
         getScheduler().runSync(() -> {
             boolean[] success = { false };
             String output;
             try {
                 output = Log4jCapture.captureCommandOutput(() -> success[0] = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command));
-            } catch(Exception e) {
+            } catch(Throwable t) {
+                logger.warn("Failed to execute command from Discord: /" + command + " (" + t + ")");
                 output = "";
             }
-            if(output.isEmpty()) output = success[0] ? COMMAND_NO_OUTPUT_SUCCESS : COMMAND_NO_OUTPUT_FAIL;
+            if(output == null || output.isEmpty()) output = success[0] ? COMMAND_NO_OUTPUT_SUCCESS : COMMAND_NO_OUTPUT_FAIL;
             future.complete(output);
         });
         return future;

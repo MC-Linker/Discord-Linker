@@ -1,6 +1,7 @@
 package me.lianecx.discordlinker.common.events;
 
 import me.lianecx.discordlinker.common.ConnJson;
+import me.lianecx.discordlinker.common.DiscordLinkerCommon;
 import me.lianecx.discordlinker.common.abstraction.core.LinkerScheduler;
 import me.lianecx.discordlinker.common.events.data.*;
 import me.lianecx.discordlinker.common.util.MinecraftChatColor;
@@ -43,31 +44,31 @@ public class ChatsMinecraftEvent {
     public static void handleChat(ChatEventData event) {
         //Remove color codes
         String replacedMessage = MinecraftChatColor.stripColorCodes(event.message);
-        sendChatAsync(replacedMessage, ConnJson.ChatChannel.ChatChannelType.CHAT, event.player.getName());
+        sendChatAsync(replacedMessage, ConnJson.ChatChannel.ChatChannelType.CHAT, event.player.getName(), event.player.getUUID());
     }
 
     public static void handleJoin(PlayerJoinEventData event) {
-        sendChatAsync(event.joinMessage, ConnJson.ChatChannel.ChatChannelType.JOIN, event.player.getName());
-        sendStatsAsync(ConnJson.StatsChannel.StatsChannelEvent.MEMBERS);
+        sendChatAsync(event.joinMessage, ConnJson.ChatChannel.ChatChannelType.JOIN, event.player.getName(), event.player.getUUID());
+        sendMemberStats(null);
     }
 
     public static void handleQuit(PlayerQuitEventData event) {
-        sendChatAsync(event.quitMessage, ConnJson.ChatChannel.ChatChannelType.QUIT, event.player.getName());
-        sendStatsAsync(ConnJson.StatsChannel.StatsChannelEvent.MEMBERS);
+        sendChatAsync(event.quitMessage, ConnJson.ChatChannel.ChatChannelType.QUIT, event.player.getName(), event.player.getUUID());
+        sendMemberStats(event.player.getUUID());
     }
 
     public static void handleAdvancement(AdvancementEventData event) {
         //Dont process recipes
         if(event.advancementKey.startsWith("minecraft:recipes/")) return;
-        sendChatAsync(event.advancementKey, ConnJson.ChatChannel.ChatChannelType.ADVANCEMENT, event.player.getName());
+        sendChatAsync(event.advancementKey, ConnJson.ChatChannel.ChatChannelType.ADVANCEMENT, event.player.getName(), event.player.getUUID());
     }
 
     public static void handlePlayerDeath(PlayerDeathEventData event) {
-        sendChatAsync(event.deathMessage, ConnJson.ChatChannel.ChatChannelType.DEATH, event.player.getName());
+        sendChatAsync(event.deathMessage, ConnJson.ChatChannel.ChatChannelType.DEATH, event.player.getName(), event.player.getUUID());
     }
 
     public static void handlePlayerCommand(PlayerCommandEventData event) {
-        sendChatAsync(event.command, ConnJson.ChatChannel.ChatChannelType.PLAYER_COMMAND, event.player.getName());
+        sendChatAsync(event.command, ConnJson.ChatChannel.ChatChannelType.PLAYER_COMMAND, event.player.getName(), event.player.getUUID());
     }
 
     public static void handleConsoleCommand(ConsoleCommandEventData event) {
@@ -93,15 +94,26 @@ public class ChatsMinecraftEvent {
         }
     }
 
+    /**
+     * Stops forwarding and sends what is left in the buffer right away on the calling thread.
+     * This also runs from {@link DiscordLinkerCommon#shutdown()}, where the platform no longer accepts new tasks
+     * (Bukkit throws IllegalPluginAccessException once the plugin is disabled), so the last chunks must not be scheduled.
+     */
     public static void stopChatConsoleForwarding() {
+        List<String> chunksToSend;
         synchronized(CHAT_CONSOLE_LOCK) {
             if(chatConsoleFlushTask != null) {
                 chatConsoleFlushTask.cancel();
                 chatConsoleFlushTask = null;
             }
+            if(chatConsoleBuffer.length() == 0) return;
+            chunksToSend = drainChunks(chatConsoleBuffer, chatConsoleMaxChars, false);
         }
 
-        flushChatConsoleBuffer();
+        DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+        if(linker == null) return;
+        for(String chunk : chunksToSend)
+            linker.clientManager().chat(MinecraftChatColor.stripColorCodes(chunk), ConnJson.ChatChannel.ChatChannelType.CONSOLE, CONSOLE_SENDER_NAME);
     }
 
     public static void handleChatConsoleLine(String line) {
@@ -160,13 +172,45 @@ public class ChatsMinecraftEvent {
     }
 
     public static void sendChatAsync(String message, ConnJson.ChatChannel.ChatChannelType type, String sender) {
-        if(getConnJson() == null || getConnJson().getChatChannels().isEmpty()) return;
-        getScheduler().runAsync(() -> getClientManager().chat(MinecraftChatColor.stripColorCodes(message), type, sender));
+        sendChatAsync(message, type, sender, null);
+    }
+
+    public static void sendChatAsync(String message, ConnJson.ChatChannel.ChatChannelType type, String sender, String uuid) {
+        DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+        if(linker == null) return;
+
+        ConnJson conn = linker.connJson();
+        if(conn == null || conn.getChatChannels().isEmpty()) return;
+        linker.scheduler().runAsync(() -> linker.clientManager().chat(MinecraftChatColor.stripColorCodes(message), type, sender, uuid));
+    }
+
+    /**
+     * Counts online players and sends the member count right away. Call it on the server thread from a join or quit
+     * handler: the count is read there, and the socket emit does not block, so updates reach the bot in event order.
+     * @param leavingUuid The UUID of a player who is quitting, or null on join. The joining player is already in the
+     *                    online list on every platform. A quitting player still is (Bukkit's quit event and Fabric's
+     *                    LEAVE fire before removal, which can finish well after a tick on Fabric/NeoForge), so they
+     *                    are left out of the count.
+     */
+    private static void sendMemberStats(String leavingUuid) {
+        DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+        if(linker == null) return;
+
+        ConnJson conn = linker.connJson();
+        if(conn == null || conn.getStatsChannels().isEmpty()) return;
+
+        int members = (int) linker.server().getOnlinePlayers().stream()
+                .filter(player -> leavingUuid == null || !leavingUuid.equals(player.getUUID()))
+                .count();
+        linker.clientManager().updateStatsChannel(ConnJson.StatsChannel.StatsChannelEvent.MEMBERS, members);
     }
 
     public static void sendStatsAsync(ConnJson.StatsChannel.StatsChannelEvent type) {
-        if(getConnJson() == null || getConnJson().getStatsChannels().isEmpty()) return;
-        // Wait a tick to update online players count after join/quit events
-        getScheduler().runDelayedAsync(() -> getClientManager().updateStatsChannel(type), 1);
+        DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+        if(linker == null) return;
+
+        ConnJson conn = linker.connJson();
+        if(conn == null || conn.getStatsChannels().isEmpty()) return;
+        linker.scheduler().runDelayedAsync(() -> linker.clientManager().updateStatsChannel(type), 1);
     }
 }
