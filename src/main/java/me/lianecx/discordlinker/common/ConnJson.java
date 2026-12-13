@@ -19,6 +19,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static me.lianecx.discordlinker.common.DiscordLinkerCommon.*;
 
@@ -53,8 +54,13 @@ public class ConnJson {
         return requiredRoleToJoin;
     }
 
-    public @NotNull List<ChatChannel> getChatChannels() {
-        if(chatChannels == null) chatChannels = new ArrayList<>();
+    /**
+     * The chat channels, as a thread-safe list: Discord events change it on the socket thread while chat events read it
+     * on the server thread. Gson fills the field with a plain list, so it is swapped on first access.
+     */
+    public synchronized @NotNull List<ChatChannel> getChatChannels() {
+        if(!(chatChannels instanceof CopyOnWriteArrayList))
+            chatChannels = chatChannels == null ? new CopyOnWriteArrayList<>() : new CopyOnWriteArrayList<>(chatChannels);
         return chatChannels;
     }
 
