@@ -180,7 +180,8 @@ public class ChatsMinecraftEvent {
         if(linker == null) return;
 
         ConnJson conn = linker.connJson();
-        if(conn == null || conn.getChatChannels().isEmpty()) return;
+        // Only send types that some chat channel shows, the bot would drop the rest anyway
+        if(conn == null || !conn.hasChatChannelType(type)) return;
         linker.scheduler().runAsync(() -> linker.clientManager().chat(MinecraftChatColor.stripColorCodes(message), type, sender, uuid));
     }
 
