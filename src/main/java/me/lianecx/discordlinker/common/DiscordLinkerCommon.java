@@ -34,7 +34,7 @@ public class DiscordLinkerCommon {
     private final LinkerMinecraftEventBus minecraftEventBus;
     private final LinkerMinecraftCommandBus minecraftCommandBus;
 
-    private ConnJson connJson;
+    private volatile ConnJson connJson;
 
     private DiscordLinkerCommon(LinkerLogger logger, LinkerConfig config, LinkerServer server, LinkerScheduler scheduler, TeamsAndGroupsBridge teamsAndGroupsBridge) {
         this.logger = logger;
