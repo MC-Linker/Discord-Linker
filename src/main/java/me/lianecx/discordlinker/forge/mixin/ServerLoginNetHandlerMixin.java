@@ -60,7 +60,7 @@ public abstract class ServerLoginNetHandlerMixin {
 
         CompletableFuture<JoinRequirementEvaluator.JoinRequirementResult> future = new CompletableFuture<>();
         try {
-            JoinRequirementEvaluator.evaluate(uuid, username, future::complete);
+            JoinRequirementEvaluator.evaluateAtLogin(uuid, username, future::complete);
         }
         catch(Exception e) {
             future.complete(JoinRequirementEvaluator.JoinRequirementResult.deny(JoinRequirementMessages.ROLE_CHECK_ERROR));
