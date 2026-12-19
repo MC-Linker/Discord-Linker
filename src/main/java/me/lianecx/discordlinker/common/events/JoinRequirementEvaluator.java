@@ -13,6 +13,36 @@ public final class JoinRequirementEvaluator {
 
     private static final Map<String, Integer> pendingVerifications = new ConcurrentHashMap<>();
 
+    /** How long a passed login check covers the following join, in milliseconds. */
+    private static final long LOGIN_CHECK_VALID_MS = 60_000;
+    /** UUIDs that passed the check during login, with when they passed, so the join handler doesn't ask the bot again. */
+    private static final Map<String, Long> passedAtLogin = new ConcurrentHashMap<>();
+
+    /**
+     * Runs the check during login, and remembers a pass so {@link #consumeLoginPass(String)} lets the join through
+     * without asking the bot a second time.
+     */
+    public static void evaluateAtLogin(String uuid, String username, Consumer<JoinRequirementResult> callback) {
+        evaluate(uuid, username, result -> {
+            if(result.isAllowed() && uuid != null) {
+                long now = System.currentTimeMillis();
+                passedAtLogin.values().removeIf(passedAt -> now - passedAt > LOGIN_CHECK_VALID_MS);
+                passedAtLogin.put(uuid, now);
+            }
+            callback.accept(result);
+        });
+    }
+
+    /**
+     * @return Whether the player passed the check during login just before (consumes the pass). False if the login
+     * check didn't run, e.g. because the profile wasn't available yet, so the join handler checks instead.
+     */
+    public static boolean consumeLoginPass(String uuid) {
+        if(uuid == null) return false;
+        Long passedAt = passedAtLogin.remove(uuid);
+        return passedAt != null && System.currentTimeMillis() - passedAt <= LOGIN_CHECK_VALID_MS;
+    }
+
     public static void evaluate(String uuid, String username, Consumer<JoinRequirementResult> callback) {
         if(uuid == null || username == null) {
             callback.accept(JoinRequirementResult.deny(JoinRequirementMessages.IDENTITY_CHECK_FAILED));

@@ -1,0 +1,6 @@
+{
+  "pack": {
+    "description": "Discord-Linker resources",
+    "pack_format": ${pack_format}
+  }
+}

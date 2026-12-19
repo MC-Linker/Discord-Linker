@@ -1,6 +1,7 @@
 package me.lianecx.discordlinker.common.hooks.luckperms;
 
 import me.lianecx.discordlinker.common.ConnJson;
+import me.lianecx.discordlinker.common.DiscordLinkerCommon;
 import me.lianecx.discordlinker.common.abstraction.LinkerOfflinePlayer;
 import me.lianecx.discordlinker.common.abstraction.GroupPermissionsBridge;
 import me.lianecx.discordlinker.common.util.MinecraftChatColor;
@@ -20,8 +21,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
-import static me.lianecx.discordlinker.common.DiscordLinkerCommon.getClientManager;
-import static me.lianecx.discordlinker.common.DiscordLinkerCommon.getConnJson;
 import static me.lianecx.discordlinker.common.DiscordLinkerCommon.getLogger;
 
 public final class LuckPermsGroupPermissionsBridge implements GroupPermissionsBridge {
@@ -75,9 +74,14 @@ public final class LuckPermsGroupPermissionsBridge implements GroupPermissionsBr
     }
 
     private void onNodeMutate(NodeMutateEvent event) {
+        // LuckPerms can fire events (e.g. NodeClearEvent while loading users) before Discord-Linker
+        // has finished initializing or after it has shut down. There is nothing to sync then.
+        // Read the singleton once so a concurrent shutdown can't null it between the check and its use.
+        DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+        if(linker == null) return;
         if(!(event.getTarget() instanceof User)) return;
 
-        ConnJson conn = getConnJson();
+        ConnJson conn = linker.connJson();
         if(conn == null || conn.getSyncedRoles().isEmpty()) return;
 
         User user = (User) event.getTarget();
@@ -99,7 +103,7 @@ public final class LuckPermsGroupPermissionsBridge implements GroupPermissionsBr
 
             if(!wasMember && isMember) {
                 if(role.syncsToDiscord()) {
-                    getClientManager().addSyncedRoleMember(groupName, true, user.getUniqueId());
+                    linker.clientManager().addSyncedRoleMember(groupName, true, user.getUniqueId());
                     if(!role.getPlayers().contains(uuidString)) {
                         role.getPlayers().add(uuidString);
                         changed = true;
@@ -111,7 +115,7 @@ public final class LuckPermsGroupPermissionsBridge implements GroupPermissionsBr
             }
             else if(wasMember && !isMember) {
                 if(role.syncsToDiscord()) {
-                    getClientManager().removeSyncedRoleMember(groupName, true, user.getUniqueId());
+                    linker.clientManager().removeSyncedRoleMember(groupName, true, user.getUniqueId());
                     role.getPlayers().remove(uuidString);
                     changed = true;
                 }
@@ -125,14 +129,17 @@ public final class LuckPermsGroupPermissionsBridge implements GroupPermissionsBr
     }
 
     private void onGroupDelete(GroupDeleteEvent event) {
-        ConnJson conn = getConnJson();
+        DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+        if(linker == null) return;
+
+        ConnJson conn = linker.connJson();
         if(conn == null || conn.getSyncedRoles().isEmpty()) return;
 
         String groupName = event.getGroupName();
         ConnJson.SyncedRole role = conn.getSyncedRole(groupName, true);
         if(role != null) {
-            getLogger().info(MinecraftChatColor.YELLOW + "LuckPerms group '" + groupName + "' was deleted. Removing synced role.");
-            getClientManager().removeSyncedRole(groupName, true);
+            linker.logger().info(MinecraftChatColor.YELLOW + "LuckPerms group '" + groupName + "' was deleted. Removing synced role.");
+            linker.clientManager().removeSyncedRole(groupName, true);
         }
     }
 
