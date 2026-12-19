@@ -5,8 +5,10 @@ import com.google.gson.JsonSyntaxException;
 import io.socket.client.Ack;
 import io.socket.client.AckWithTimeout;
 import io.socket.client.IO;
+import io.socket.client.Manager;
 import io.socket.client.Socket;
 import io.socket.emitter.Emitter;
+import io.socket.thread.EventThread;
 import me.lianecx.discordlinker.common.ConnJson;
 import me.lianecx.discordlinker.common.DiscordLinkerCommon;
 import me.lianecx.discordlinker.common.util.JsonUtil;
@@ -37,6 +39,9 @@ public final class WebSocketDiscordClient implements DiscordClient {
 
     private static final long ACK_TIMEOUT_MS = 10_000;
     private static final long TIMEOUT_LOG_INTERVAL_MS = 60_000;
+    /** How long {@link #disconnect()} waits for each round of socket.io's queued close work, in milliseconds. */
+    private static final long CLOSE_WAIT_MS = 1000;
+    private static final int CLOSE_WAIT_ROUNDS = 3;
 
     private final AtomicLong lastTimeoutLog = new AtomicLong(0);
     private final AtomicInteger suppressedTimeoutLogs = new AtomicInteger(0);
@@ -146,6 +151,7 @@ public final class WebSocketDiscordClient implements DiscordClient {
     @Override
     public CompletableFuture<Boolean> connect() {
         if(isConnected()) socket.disconnect(); // Reset connection if already connected
+        socket.io().reconnection(true); // disconnect() turns it off
 
         CompletableFuture<Boolean> future = new CompletableFuture<>();
         AtomicBoolean done = new AtomicBoolean(false);
@@ -374,12 +380,48 @@ public final class WebSocketDiscordClient implements DiscordClient {
         return rateLimitRemainingMs(event) > 0;
     }
 
+    /**
+     * Waits until socket.io's event thread has run everything queued so far, including what those tasks queue in turn
+     * (the socket close queues the engine close). Gives up after {@link #CLOSE_WAIT_MS} per round.
+     */
+    private static void awaitEventThread() {
+        if(EventThread.isCurrent()) return;
+        for(int round = 0; round < CLOSE_WAIT_ROUNDS; round++) {
+            CountDownLatch latch = new CountDownLatch(1);
+            EventThread.exec(latch::countDown);
+            try {
+                if(!latch.await(CLOSE_WAIT_MS, TimeUnit.MILLISECONDS)) return;
+            }
+            catch(InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
     @Override
     public void disconnect() {
         sendBuffer.shutdown();
 
         boolean wasConnected = isConnected();
+        // The engine defers its close until a pending polling write drains, so the event-thread wait below can
+        // finish first. Manager.EVENT_CLOSE fires once the engine has actually closed.
+        CountDownLatch engineClosed = new CountDownLatch(1);
+        if(wasConnected) socket.io().once(Manager.EVENT_CLOSE, args -> engineClosed.countDown());
+        socket.io().reconnection(false);
         socket.disconnect(); // also stops socket.io's reconnect loop while offline
+        // disconnect() only queues the close on socket.io's event thread. On shutdown the platform closes our jar
+        // right after this returns, and a close still running then fails to load its classes (zip file closed).
+        awaitEventThread();
+        if(wasConnected && !EventThread.isCurrent()) {
+            try {
+                if(engineClosed.await(CLOSE_WAIT_MS, TimeUnit.MILLISECONDS))
+                    awaitEventThread(); // let the rest of the close task finish after the event fired
+            }
+            catch(InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
 
         // https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html#:~:text=Further%20customization%20is%20also%20possible.%20For%20example%2C%20the%20following%20method%20shuts%20down%20an%20ExecutorService%20in%20two%20phases%2C%20first%20by%20calling%20shutdown%20to%20reject%20incoming%20tasks%2C%20and%20then%20calling%20shutdownNow%2C%20if%20necessary%2C%20to%20cancel%20any%20lingering%20tasks%3A
         pool.shutdown(); // Disable new tasks from being submitted
