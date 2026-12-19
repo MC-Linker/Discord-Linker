@@ -74,7 +74,8 @@ public class DiscordLinkerCommon {
         if(getTeamsAndGroupsBridge().isGroupPermissionsEnabled()) logger.info("Group permissions support enabled with provider: " + getTeamsAndGroupsBridge().getGroupPermissionsProviderId());
 
         // Init logic
-        ClientManager.checkVersion();
+        // Off the main thread, so an unreachable bot doesn't delay server startup
+        scheduler.runAsync(ClientManager::checkVersion);
         discordLinker.reconnectToBot();
 
         logger.info(MinecraftChatColor.GREEN + "Discord-Linker enabled.");
