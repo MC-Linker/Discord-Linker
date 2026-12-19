@@ -52,7 +52,7 @@ public final class FabricPreLoginEvent {
         synchronizer.waitFor(waitFuture);
 
         try {
-            JoinRequirementEvaluator.evaluate(uuid, username, result -> {
+            JoinRequirementEvaluator.evaluateAtLogin(uuid, username, result -> {
                 try {
                     if(!result.isAllowed()) disconnect(handler, result.getDenyReason());
                 }
