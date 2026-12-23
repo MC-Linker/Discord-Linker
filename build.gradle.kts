@@ -246,9 +246,19 @@ tasks.withType<JavaExec>().configureEach {
 tasks.processResources {
     val (fabricDeps, forgeDeps) = dependencyJsonOrToml(deps, project.property("mod.id") as String, env.isNeo)
 
+    // Forge (up to 1.20.1) warns about mod jars without a pack.mcmeta. NeoForge and Fabric don't need one.
+    // Resource and data pack formats differ on some versions, so both are declared (Forge reads the forge: keys).
+    val (resourcePackFormat, dataPackFormat) = when {
+        env.atMost("1.16.5") -> 6 to 6
+        env.atMost("1.18.2") -> 8 to 9
+        env.atMost("1.19.2") -> 9 to 10
+        else -> 15 to 15
+    }
     val map = env.resourceMap(mod, env) + mapOf(
         "dependencies_json" to fabricDeps,
-        "dependencies_field" to forgeDeps
+        "dependencies_field" to forgeDeps,
+        "resource_pack_format" to resourcePackFormat.toString(),
+        "data_pack_format" to dataPackFormat.toString()
     )
 
     map.forEach { (key, value) -> inputs.property(key, value) }
@@ -257,6 +267,7 @@ tasks.processResources {
     filesMatching("fabric.mod.json") { expand(map) }
     filesMatching("META-INF/mods.toml") { expand(map) }
     filesMatching("META-INF/neoforge.mods.toml") { expand(map) }
+    filesMatching("pack.mcmeta") { expand(map) }
 }
 
 sourceSets.main {
@@ -279,9 +290,9 @@ sourceSets.main {
             if(env.isForge && env.atMost("1.16.5")) emptyList() else listOf("discordlinker.forge.legacy.mixins.json")
         exclude(
             spigot + legacyForgeMixin + when {
-                env.isFabric -> listOf("META-INF/mods.toml", "META-INF/neoforge.mods.toml")
-                env.isForge  -> listOf("fabric.mod.json", "META-INF/neoforge.mods.toml")
-                env.isNeo    -> listOf("fabric.mod.json", "META-INF/mods.toml")
+                env.isFabric -> listOf("META-INF/mods.toml", "META-INF/neoforge.mods.toml", "pack.mcmeta")
+                env.isForge  -> listOf("fabric.mod.json", "discordlinker.fabric.mixins.json", "META-INF/neoforge.mods.toml")
+                env.isNeo    -> listOf("fabric.mod.json", "discordlinker.fabric.mixins.json", "META-INF/mods.toml", "pack.mcmeta")
                 else         -> throw IllegalStateException("No valid mod environment detected")
             }
         )

@@ -5,9 +5,12 @@ import com.google.gson.JsonSyntaxException;
 import io.socket.client.Ack;
 import io.socket.client.AckWithTimeout;
 import io.socket.client.IO;
+import io.socket.client.Manager;
 import io.socket.client.Socket;
 import io.socket.emitter.Emitter;
+import io.socket.thread.EventThread;
 import me.lianecx.discordlinker.common.ConnJson;
+import me.lianecx.discordlinker.common.DiscordLinkerCommon;
 import me.lianecx.discordlinker.common.util.JsonUtil;
 import me.lianecx.discordlinker.common.util.MinecraftChatColor;
 import me.lianecx.discordlinker.common.network.protocol.responses.DiscordEventResponse;
@@ -36,6 +39,9 @@ public final class WebSocketDiscordClient implements DiscordClient {
 
     private static final long ACK_TIMEOUT_MS = 10_000;
     private static final long TIMEOUT_LOG_INTERVAL_MS = 60_000;
+    /** How long {@link #disconnect()} waits for each round of socket.io's queued close work, in milliseconds. */
+    private static final long CLOSE_WAIT_MS = 1000;
+    private static final int CLOSE_WAIT_ROUNDS = 3;
 
     private final AtomicLong lastTimeoutLog = new AtomicLong(0);
     private final AtomicInteger suppressedTimeoutLogs = new AtomicInteger(0);
@@ -96,7 +102,19 @@ public final class WebSocketDiscordClient implements DiscordClient {
             getLogger().info(MinecraftChatColor.GREEN + "Connected to the Discord Bot!");
             // Reconcile synced roles and update member count on connect to ensure consistency after bot restarts or disconnects
             getClientManager().reconcileSyncedRoles();
-            getClientManager().updateStatsChannel(ConnJson.StatsChannel.StatsChannelEvent.MEMBERS);
+            // Read the count on the server thread: a player removal there finishes first, and the update is sent in
+            // order with the join/quit updates, which are also sent from the server thread
+            DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+            if(linker != null) {
+                // During shutdown the platform may refuse new tasks (Bukkit throws for a disabled plugin).
+                // Skip the update then, so the buffer flush and the other connect listeners still run
+                try {
+                    linker.scheduler().runSync(() -> linker.clientManager().updateStatsChannel(ConnJson.StatsChannel.StatsChannelEvent.MEMBERS));
+                }
+                catch(RuntimeException e) {
+                    linker.logger().debug("Skipped the member count update on connect: " + e);
+                }
+            }
             sendBuffer.flush();
         });
 
@@ -133,6 +151,7 @@ public final class WebSocketDiscordClient implements DiscordClient {
     @Override
     public CompletableFuture<Boolean> connect() {
         if(isConnected()) socket.disconnect(); // Reset connection if already connected
+        socket.io().reconnection(true); // disconnect() turns it off
 
         CompletableFuture<Boolean> future = new CompletableFuture<>();
         AtomicBoolean done = new AtomicBoolean(false);
@@ -200,8 +219,9 @@ public final class WebSocketDiscordClient implements DiscordClient {
      * Extracts the Ack from the raw args, strips it from the data, calls the handler, and responds to the Ack.
      */
     private void handleEvent(Object[] args, Function<Object[], CompletableFuture<DiscordEventResponse>> handler) {
+        Ack ack = null;
         try {
-            Ack ack = getAckFromArgs(args);
+            ack = getAckFromArgs(args);
 
             // Remove the last argument if it's an Ack
             Object[] data = args;
@@ -214,6 +234,11 @@ public final class WebSocketDiscordClient implements DiscordClient {
             respondToAckFuture(ack, response);
         }
         catch(JsonSyntaxException ignored) {}
+        catch(RuntimeException e) {
+            // Answer instead of letting Discord time out with "Plugin does not respond"
+            getLogger().warn("[Socket.io] Failed to handle event: " + e);
+            if(ack != null) respondToAck(ack, DiscordEventResponse.UNKNOWN);
+        }
     }
 
     private Ack getAckFromArgs(Object[] args) {
@@ -355,12 +380,48 @@ public final class WebSocketDiscordClient implements DiscordClient {
         return rateLimitRemainingMs(event) > 0;
     }
 
+    /**
+     * Waits until socket.io's event thread has run everything queued so far, including what those tasks queue in turn
+     * (the socket close queues the engine close). Gives up after {@link #CLOSE_WAIT_MS} per round.
+     */
+    private static void awaitEventThread() {
+        if(EventThread.isCurrent()) return;
+        for(int round = 0; round < CLOSE_WAIT_ROUNDS; round++) {
+            CountDownLatch latch = new CountDownLatch(1);
+            EventThread.exec(latch::countDown);
+            try {
+                if(!latch.await(CLOSE_WAIT_MS, TimeUnit.MILLISECONDS)) return;
+            }
+            catch(InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
     @Override
     public void disconnect() {
         sendBuffer.shutdown();
 
         boolean wasConnected = isConnected();
+        // The engine defers its close until a pending polling write drains, so the event-thread wait below can
+        // finish first. Manager.EVENT_CLOSE fires once the engine has actually closed.
+        CountDownLatch engineClosed = new CountDownLatch(1);
+        if(wasConnected) socket.io().once(Manager.EVENT_CLOSE, args -> engineClosed.countDown());
+        socket.io().reconnection(false);
         socket.disconnect(); // also stops socket.io's reconnect loop while offline
+        // disconnect() only queues the close on socket.io's event thread. On shutdown the platform closes our jar
+        // right after this returns, and a close still running then fails to load its classes (zip file closed).
+        awaitEventThread();
+        if(wasConnected && !EventThread.isCurrent()) {
+            try {
+                if(engineClosed.await(CLOSE_WAIT_MS, TimeUnit.MILLISECONDS))
+                    awaitEventThread(); // let the rest of the close task finish after the event fired
+            }
+            catch(InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
 
         // https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html#:~:text=Further%20customization%20is%20also%20possible.%20For%20example%2C%20the%20following%20method%20shuts%20down%20an%20ExecutorService%20in%20two%20phases%2C%20first%20by%20calling%20shutdown%20to%20reject%20incoming%20tasks%2C%20and%20then%20calling%20shutdownNow%2C%20if%20necessary%2C%20to%20cancel%20any%20lingering%20tasks%3A
         pool.shutdown(); // Disable new tasks from being submitted

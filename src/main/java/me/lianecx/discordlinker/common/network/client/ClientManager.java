@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import me.lianecx.discordlinker.common.ConnJson;
+import me.lianecx.discordlinker.common.DiscordLinkerCommon;
 import me.lianecx.discordlinker.common.abstraction.LinkerServer;
 import me.lianecx.discordlinker.common.abstraction.core.LinkerConfig;
 import me.lianecx.discordlinker.common.network.protocol.events.LinkerDiscordEventBus;
@@ -40,6 +41,8 @@ public final class ClientManager {
 
     public static int BOT_PORT;
     public static URI BOT_URI;
+    /** Connect and read timeout of the update check, in milliseconds. */
+    private static final int VERSION_CHECK_TIMEOUT_MS = 5000;
 
     private final LinkerDiscordEventBus discordEventBus;
 
@@ -82,15 +85,20 @@ public final class ClientManager {
     public static void checkVersion() {
         try {
             HttpURLConnection conn = (HttpURLConnection) new URL(BOT_URI + "/version").openConnection();
+            // Without timeouts an unreachable bot blocks for the OS connect timeout (about 20 s)
+            conn.setConnectTimeout(VERSION_CHECK_TIMEOUT_MS);
+            conn.setReadTimeout(VERSION_CHECK_TIMEOUT_MS);
             try(InputStream inputStream = conn.getInputStream()) {
                 String latestVersion = new BufferedReader(new InputStreamReader(inputStream)).readLine();
-                if(!latestVersion.equals(getConfig().getPluginVersion()))
-                    getLogger().info(MinecraftChatColor.AQUA + "Please update to the latest Discord-Linker version (" + latestVersion + ") for a bug-free and feature-rich experience.");
+                DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+                if(linker != null && latestVersion != null && !latestVersion.equals(linker.config().getPluginVersion()))
+                    linker.logger().info(MinecraftChatColor.AQUA + "Please update to the latest Discord-Linker version (" + latestVersion + ") for a bug-free and feature-rich experience.");
             }
             catch(IOException ignored) {}
         }
         catch(IOException e) {
-            getLogger().warn(MinecraftChatColor.YELLOW + "Could not check for updates: " + e.getMessage());
+            DiscordLinkerCommon linker = DiscordLinkerCommon.getInstanceOrNull();
+            if(linker != null) linker.logger().warn(MinecraftChatColor.YELLOW + "Could not check for updates: " + e.getMessage());
         }
     }
 
@@ -185,22 +193,31 @@ public final class ClientManager {
      * Relays a chat event without waiting for an ack from the bot.
      */
     public void chat(String message, ConnJson.ChatChannel.ChatChannelType type, String player) {
+        chat(message, type, player, null);
+    }
+
+    /**
+     * Relays a chat event without waiting for an ack from the bot.
+     * The player's uuid lets the bot look up their skin directly (including Bedrock skins via Floodgate uuids).
+     */
+    public void chat(String message, ConnJson.ChatChannel.ChatChannelType type, String player, String uuid) {
         if(getConnJson() == null || getConnJson().getChatChannels().isEmpty()) return;
 
-        send("chat", buildChatPayload(message, type, player));
+        send("chat", buildChatPayload(message, type, player, uuid));
     }
 
     public CompletableFuture<Void> chatAwaitAck(String message, ConnJson.ChatChannel.ChatChannelType type, String player) {
         if(getConnJson() == null || getConnJson().getChatChannels().isEmpty()) return completedFuture(null);
 
-        return sendAwaitAck("chat", buildChatPayload(message, type, player)).thenApply(response -> null);
+        return sendAwaitAck("chat", buildChatPayload(message, type, player, null)).thenApply(response -> null);
     }
 
-    private JsonObject buildChatPayload(String message, ConnJson.ChatChannel.ChatChannelType type, String player) {
+    private JsonObject buildChatPayload(String message, ConnJson.ChatChannel.ChatChannelType type, String player, String uuid) {
         JsonObject payload = new JsonObject();
         payload.addProperty("message", message);
         payload.addProperty("type", type.toString());
         payload.addProperty("player", player);
+        if(uuid != null) payload.addProperty("uuid", uuid);
         return payload;
     }
 

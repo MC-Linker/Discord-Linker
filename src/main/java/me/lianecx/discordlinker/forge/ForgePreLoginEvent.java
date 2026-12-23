@@ -49,7 +49,7 @@ public final class ForgePreLoginEvent {
         event.enqueueWork(waitFuture);
 
         try {
-            JoinRequirementEvaluator.evaluate(uuid, username, result -> {
+            JoinRequirementEvaluator.evaluateAtLogin(uuid, username, result -> {
                 try {
                     if(!result.isAllowed()) disconnect(connection, result.getDenyReason());
                 }

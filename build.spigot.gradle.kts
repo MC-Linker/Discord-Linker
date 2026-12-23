@@ -97,7 +97,7 @@ sourceSets.main {
 
     resources {
         exclude(
-            listOf("fabric.mod.json", "META-INF/mods.toml", "META-INF/neoforge.mods.toml", "discordlinker.forge.legacy.mixins.json")
+            listOf("fabric.mod.json", "META-INF/mods.toml", "META-INF/neoforge.mods.toml", "discordlinker.forge.legacy.mixins.json", "pack.mcmeta")
         )
     }
 }
